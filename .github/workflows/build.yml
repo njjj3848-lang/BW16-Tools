@@ -9,59 +9,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: install arduino-cli
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
-          sudo cp bin/arduino-cli /usr/local/bin/
-          arduino-cli version
-
-      - name: get core index (multi-source)
+      - name: Get Platform ZIP
         run: |
           set -e
-          mkdir -p ~/idx
-          for U in \
-            "https://github.com/Seeed-Studio/ambd_arduino/raw/master/Arduino_package/package_realtek.com_ameba_index.json" \
-            "https://github.com/ambiot/ambd_arduino/raw/dev/Arduino_package/package_realtek.com_ameba_index.json" \
-            "https://github.com/ambiot/ambd_arduino/raw/master/Arduino_package/package_realtek.com_ameba_index.json"
-          do
-            echo "try $U"
-            if curl -fsSL -o ~/idx/index.json "$U"; then
-              if python3 -c "import json;json.load(open('$HOME/idx/index.json'))" 2>/dev/null; then
-                echo "OK: $U"
-                echo "$U" > ~/idx/url.txt
-                break
-              fi
-            fi
-          done
-          test -s ~/idx/url.txt
-          arduino-cli config init --overwrite
-          arduino-cli config add board_manager.additional_urls "$(cat ~/idx/url.txt)"
-          arduino-cli core update-index
-          arduino-cli core install realtek:ameba
+          curl -fsSL -o p.zip https://github.com/Seeed-Studio/platform-realtek-ameba/archive/refs/heads/main.zip || \
+          curl -fsSL -o p.zip https://github.com/Seeed-Studio/platform-realtek-ameba/archive/refs/heads/master.zip
+          unzip -q p.zip
+          mv platform-realtek-ameba-* platform-realtek-ameba
 
-      - name: libs
-        run: arduino-cli lib install U8g2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
-      - name: list chinese strings
+      - name: Install PIO
+        run: pip install -U platformio
+
+      - name: Chinese strings
         run: |
-          cd src/BW16-Tools
-          grep -nP '"[^"]*[\x{4e00}-\x{9fff}][^"]*"' BW16-Tools.ino > /tmp/cn.txt || true
-          wc -l /tmp/cn.txt
-          head -50 /tmp/cn.txt
+          grep -nP '"[^"]*[\x{4e00}-\x{9fff}][^"]*"' src/BW16-Tools/BW16-Tools.ino > cn.txt || true
+          wc -l cn.txt
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload strings
+        uses: actions/upload-artifact@v4
         with:
           name: chinese-strings
-          path: /tmp/cn.txt
+          path: cn.txt
 
-      - name: compile
+      - name: Compile
         run: |
-          arduino-cli board listall | grep -i 8720 || true
-          arduino-cli compile -b realtek:ameba:ameba_rtl8720dn \
-            --output-dir out ./src/BW16-Tools
+          cat > platformio.ini <<EOF
+          [platformio]
+          src_dir = src/BW16-Tools
+          [env:bw16]
+          platform = symlink://./platform-realtek-ameba
+          board = rtl8720dn
+          framework = arduino
+          lib_deps = olikraus/U8g2
+          EOF
+          pio run
 
       - uses: actions/upload-artifact@v4
         with:
-          name: bw16-tools-bin
-          path: out/*.bin
-          if-no-files-found: warn
+          name: bw16-bin
+          path: .pio/build/bw16/firmware.bin
