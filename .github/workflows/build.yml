@@ -1,0 +1,67 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: install arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
+          sudo cp bin/arduino-cli /usr/local/bin/
+          arduino-cli version
+
+      - name: get core index (multi-source)
+        run: |
+          set -e
+          mkdir -p ~/idx
+          for U in \
+            "https://github.com/Seeed-Studio/ambd_arduino/raw/master/Arduino_package/package_realtek.com_ameba_index.json" \
+            "https://github.com/ambiot/ambd_arduino/raw/dev/Arduino_package/package_realtek.com_ameba_index.json" \
+            "https://github.com/ambiot/ambd_arduino/raw/master/Arduino_package/package_realtek.com_ameba_index.json"
+          do
+            echo "try $U"
+            if curl -fsSL -o ~/idx/index.json "$U"; then
+              if python3 -c "import json;json.load(open('$HOME/idx/index.json'))" 2>/dev/null; then
+                echo "OK: $U"
+                echo "$U" > ~/idx/url.txt
+                break
+              fi
+            fi
+          done
+          test -s ~/idx/url.txt
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls "$(cat ~/idx/url.txt)"
+          arduino-cli core update-index
+          arduino-cli core install realtek:ameba
+
+      - name: libs
+        run: arduino-cli lib install U8g2
+
+      - name: list chinese strings
+        run: |
+          cd src/BW16-Tools
+          grep -nP '"[^"]*[\x{4e00}-\x{9fff}][^"]*"' BW16-Tools.ino > /tmp/cn.txt || true
+          wc -l /tmp/cn.txt
+          head -50 /tmp/cn.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chinese-strings
+          path: /tmp/cn.txt
+
+      - name: compile
+        run: |
+          arduino-cli board listall | grep -i 8720 || true
+          arduino-cli compile -b realtek:ameba:ameba_rtl8720dn \
+            --output-dir out ./src/BW16-Tools
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bw16-tools-bin
+          path: out/*.bin
+          if-no-files-found: warn
